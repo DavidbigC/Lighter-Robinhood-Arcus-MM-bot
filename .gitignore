@@ -1,0 +1,9 @@
+/target
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.cred
+credentials/
+data/
+params.json
+.DS_Store

@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arcus Maker</title>
+<link rel="stylesheet" href="uplot.min.css">
+<link rel="stylesheet" href="mm.css">
+<script src="uplot.min.js" defer></script>
+<script src="mm.js" defer></script>
+</head>
+<body>
+<!-- Live chart and EWP band across the top, books and positions left,
+     history and P&L in the middle, controls on the right. -->
+<header>
+  <h1>Arcus MM — <span id="sym-title">NVDA</span></h1>
+  <span id="state-badge" class="badge stopped">stopped</span>
+  <span id="auto-maker-badge" class="badge auto-maker" hidden>Auto Maker</span>
+  <span id="taker-only-badge" class="badge taker-only" hidden title="Taker only is ON: nothing rests on Arcus. IOC entries and exits use the band threshold and the current taker settings.">taker only</span>
+  <span id="funding-gate-badge" class="badge funding-gate" hidden></span>
+  <span id="feed-ages" class="feed-ages"></span>
+  <nav id="sym-tabs" class="sym-tabs" aria-label="Market shown"></nav>
+  <div class="spacer"></div>
+  <select id="trade-mode" aria-label="Arcus order mode for this market" title="Applies live to this market. Auto Maker rests orders near the Arcus book and keeps taker entries and exits active.">
+    <option value="resting">Resting quotes</option>
+    <option value="auto">Auto Maker</option>
+    <option value="taker">Taker only</option>
+  </select>
+  <label class="hedger" title="Applies live to this market. Untick to pull Arcus maker buys, including entries and exits. Taker buys follow the active order mode."><input type="checkbox" id="opt-maker-buy"> maker buys</label>
+  <label class="hedger" title="Applies live to this market. Untick to pull Arcus maker sells, including entries and exits. Taker sells follow the active order mode."><input type="checkbox" id="opt-maker-sell"> maker sells</label>
+  <label class="hedger" title="Hedge every Arcus fill on Robinhood at once, on every market. Off leaves fills unhedged everywhere."><input type="checkbox" id="opt-hedger" checked> hedger (all markets)</label>
+  <button id="btn-start" type="button">Start</button>
+  <button id="btn-stop" type="button" class="danger" title="Pull this market's quotes and stop it. Its position stays as it is; other markets keep trading.">Stop (keep position)</button>
+  <button id="btn-flatten" type="button" title="Stop this market, close its Arcus position with taker orders one clip at a time and let the hedger flatten Robinhood. Other markets are not touched.">Flatten &amp; stop</button>
+  <button id="btn-maintenance" type="button" class="danger" disabled>Stop all</button>
+  <span id="maintenance-status" class="badge stopped" role="status" hidden></span>
+</header>
+<section id="portfolio" class="portfolio" aria-label="Portfolio"></section>
+<div id="alert" class="alert" hidden></div>
+<main>
+  <section id="centerpiece">
+    <div class="cp-chart">
+      <div class="chart-head">
+        <h2>Basis / spread — live</h2>
+        <span id="live-rate" class="live-rate" title="Chart redraws per second, at most 3. It sags when the feeds go quiet."></span>
+        <span id="edge-readout" class="edge"></span>
+      </div>
+      <div id="quote-bar"></div>
+      <div id="chart-live"></div>
+      <div id="auto-maker-panel" hidden>
+        <div class="chart-head">
+          <h2 title="Absolute distance from the post-only EWP quote to the best external Arcus price on the same side.">Auto Maker distance to EWP</h2>
+          <span id="auto-maker-limits" class="history-note"></span>
+        </div>
+        <div id="auto-maker-sides"></div>
+        <div id="chart-auto-maker"></div>
+      </div>
+    </div>
+    <div class="cp-side">
+      <div id="tier-strip"></div>
+      <div id="funding-panel">
+        <div class="funding-head">
+          <h2>Funding carry</h2>
+          <span class="funding-note">bp per hour · positive is paid by longs · both venues pay on the hour</span>
+          <select id="funding-window" aria-label="Funding window">
+            <option value="86400" selected>24h</option><option value="259200">3d</option><option value="604800">7d</option>
+          </select>
+        </div>
+        <div class="funding-rail">
+          <div class="funding-row"><span class="funding-venue arcus">ARC</span><strong id="funding-arcus">–</strong><span id="funding-arcus-src" class="funding-source venue">PREDICTED</span><span id="funding-arcus-next" class="funding-hour">–</span></div>
+          <div class="funding-row"><span class="funding-venue rh">RH</span><strong id="funding-rh">–</strong><span class="funding-source venue" title="Robinhood's running rate for the hour in progress">CURRENT</span><span id="funding-rh-next" class="funding-hour">–</span></div>
+        </div>
+        <div class="funding-carry" id="funding-carry"></div>
+        <div class="funding-gate" id="funding-gate"></div>
+        <div class="funding-refs" id="funding-refs"></div>
+        <div class="funding-pnl" id="funding-pnl"></div>
+        <div id="chart-funding"></div>
+        <div class="funding-pay"><table id="funding-payments" class="tier-tbl"></table></div>
+      </div>
+      <details id="band-all">
+        <summary>All percentiles, every memory</summary>
+        <div class="tier-scroll"><table id="band" class="tier-tbl band-tbl"></table></div>
+      </details>
+    </div>
+  </section>
+
+  <div class="col-left">
+    <section id="books">
+      <div id="ref-detail" class="ref-anchor-detail" title="The rh level the EWP band is priced from: rh's book walked to depth_mult × the largest clip, so a sliver at the touch cannot price a full clip. Outlined dashed on the Robinhood ladder."></div>
+      <div class="books-row">
+        <div class="ladder"><h2 id="ladder-title-arcus">Arcus</h2><table id="ladder-arcus"></table></div>
+        <div class="ladder"><h2 id="ladder-title-rh">Robinhood</h2><table id="ladder-rh"></table></div>
+      </div>
+    </section>
+    <section id="pos"><h2>Positions</h2><dl id="positions"></dl></section>
+    <section id="events"><h2>Events</h2><div id="log"></div></section>
+  </div>
+
+  <div class="col-mid">
+    <section id="charts">
+      <div class="chart-head">
+        <h2>Basis / spread — history</h2>
+        <span id="history-note" class="history-note"></span>
+        <select id="spread-window" aria-label="History window">
+          <option value="1h" selected>1h</option><option value="4h">4h</option>
+          <option value="24h">24h</option><option value="7d">7d</option>
+        </select>
+      </div>
+      <div id="chart-long"></div>
+      <div class="chart-head refs-head">
+        <h2>Mark vs oracle / index — history</h2>
+        <span id="refs-note" class="history-note"></span>
+      </div>
+      <div id="chart-refs"></div>
+    </section>
+    <section id="pnl">
+      <h2>P&amp;L</h2>
+      <dl id="pnl-sum"></dl>
+      <h2>Daily spread capture <span class="pnl-context">14 days · UTC</span></h2>
+      <div class="pnl-scroll"><table id="pnl-daily"></table></div>
+      <div class="chart-head">
+        <h2>P&amp;L — trades <span class="pnl-context">up to 200 fills · UTC</span></h2>
+        <div class="pnl-legend"><span class="lg maker">maker</span><span class="lg taker">taker</span></div>
+      </div>
+      <p id="pnl-status" class="pnl-context" role="status"></p>
+      <div class="pnl-scroll pnl-fills"><table id="pnl-trades"></table></div>
+      <h2>Quotes on Arcus</h2>
+      <table id="orders"></table>
+      <p id="wanted" class="wanted"></p>
+    </section>
+  </div>
+
+  <section id="all-trades-card">
+    <div class="chart-head">
+      <h2>Recent trades — every market <span class="pnl-context">newest 300 · UTC · click a row to open its market</span></h2>
+      <p id="all-trades-status" class="pnl-context" role="status"></p>
+      <div class="pnl-legend"><span class="lg maker">maker</span><span class="lg taker">taker</span></div>
+    </div>
+    <div class="all-fills"><table id="all-trades"></table></div>
+  </section>
+
+  <section id="panel">
+    <div id="venues"></div>
+    <h2>Parameters — <span id="params-sym">–</span></h2>
+    <form id="params-form" autocomplete="off">
+      <div class="group-head">entry tiers — clip per order, cap = max position ÷ tiers per side</div>
+      <div id="tier-rows"></div>
+      <div class="tier-tools">
+        <button type="button" id="tier-add">+ tier</button>
+        <label title="Put one clip in every tier's $ box. Apply sends it.">every clip $<input id="tier-all-usd" type="number" step="any" min="10" max="2000"></label>
+        <button type="button" id="tier-all-set">set all tiers</button>
+      </div>
+      <div class="group-head">exit</div>
+      <label title="Sell to close a long at this percentile of the sell spread, or buy to close a short at this percentile of the buy spread.">exit band level<input name="exit_pct" type="number" step="any" min="1" max="99"></label>
+      <div class="group-head">taker (Arcus fee <span id="fee-taker">–</span> bps)</div>
+      <label class="rc-toggle" title="Require eight samples over at least two seconds at the executable IOC threshold. Applies to strategy entries and exits."><input name="take_persistence" type="checkbox"> IOC persistence (2 s)</label>
+      <label title="In Taker only and Auto Maker, every IOC must beat its EWP level by this distance. The Arcus taker fee is included. The switches and extra distances below apply in Resting quotes mode.">IOC edge bps (fee incl.)<input name="take_bps" type="number" step="any" min="0" max="50"></label>
+      <label class="rc-toggle" title="Close with an Arcus IOC when the touch already beats the exit level by the taker fee plus the extra below."><input name="take_close" type="checkbox"> taker closes past fee +</label>
+      <label>close extra bps<input name="take_close_extra_bps" type="number" step="any" min="-5" max="50"></label>
+      <label class="rc-toggle" title="Open with an Arcus IOC when the touch already beats an entry tier by the taker fee plus the extra below."><input name="take_open" type="checkbox"> taker entries past fee +</label>
+      <label>entry extra bps<input name="take_open_extra_bps" type="number" step="any" min="-5" max="50"></label>
+      <label title="Pause taker orders when the Arcus oracle is unchanged for 5 seconds and either Robinhood or Binance has moved this far. Zero turns the guard off.">oracle stall move bps<input name="oracle_stall_move_bps" type="number" step="any" min="0"></label>
+      <div class="group-head">risk</div>
+      <label title="This market's largest Arcus position either way, in dollars. Each side's tiers share it; every market has its own.">max position $<input name="max_position_usd" type="number" step="any" min="10" max="20000"></label>
+      <label title="Robinhood IOC limit allowance past its touch.">hedge slippage bps<input name="hedge_slippage_bps" type="number" step="any" min="1" max="100"></label>
+      <label class="rc-toggle" title="Hedge a new Arcus fill on Robinhood at once, even while an earlier hedge is still waiting for Robinhood's confirmation: sized for the new fill only, never against a hedge already out, at most 3 at a time. Off: one hedge at a time."><input name="hedge_overlap" type="checkbox"> hedge each fill at once</label>
+      <label class="rc-toggle" title="When Robinhood says a hedge order was cancelled with nothing traded, hedge again at once (about 300 ms after sending) instead of waiting 3 s and re-reading the position. At most two such re-hedges in a row; a hedge that trades resets the count. Off: wait for the 3 s check."><input name="hedge_cancel_settles" type="checkbox"> re-hedge a missed hedge at once</label>
+      <label class="rc-toggle" title="When Binance has moved and Robinhood has not caught up, give the hedge order that much more room past the hedge slippage, up to 25 bp, so it still fills after Robinhood's 300 ms delay. Off: the Robinhood touch plus the hedge slippage only."><input name="hedge_bn_lead" type="checkbox"> hedge past a Binance lead</label>
+      <label title="Price quotes and taker gates where this many of the largest clip would fill on Robinhood's top 10 levels, not at its touch, and hold an entry on a side those levels cannot fill (reference depth multiplier). Closes still go, priced at the deepest level. 0 = off, the raw touch.">rh depth × clip<input name="depth_mult" type="number" step="any" min="0" max="20"></label>
+      <label title="Stop quoting when a delta stays unhedged this long.">max unhedged s<input name="max_unhedged_s" type="number" step="any" min="2" max="120"></label>
+      <label title="Pause Arcus maker quotes and takers when recent Arcus REST round-trip latency reaches this many ms; RH hedging continues. 0 = off.">arcus max rtt ms<input name="arcus_max_rtt_ms" type="number" step="5" min="0" max="5000"></label>
+      <label class="rc-toggle" title="Judge each Arcus round trip against its own normal: a confirmed cancel or a post-only place normally replies ~23 ms slower than a modify (39 vs 16 ms), an IOC ~60 ms slower (taker speed bump). Off: every reply against the same threshold, so normal places and cancels read as lag (89% of trips 11-27..29). Errors and the 300 ms instant trip read the raw reply either way."><input name="arcus_rtt_by_action" type="checkbox"> lag breaker: judge each request type on its own normal</label>
+      <label title="Rest and take nothing on Arcus for this many minutes from the 9:30 New York open (EST or EDT); Robinhood hedging goes on. Meanwhile a minimum post-only order 2% off the market times Arcus every 2 s and is pulled as soon as it shows. 0 = off.">opening pause min<input name="open_pause_min" type="number" step="1" min="0" max="120"></label>
+      <label title="Quote only while both sockets delivered within this.">stale book ms<input name="stale_ms" type="number" step="any" min="500" max="30000"></label>
+      <div class="group-head">Auto Maker</div>
+      <label title="Post when the EWP maker price is within this many bps of the best external Arcus price on the same side.">post within bps<input name="auto_maker_post_bps" type="number" step="any" min="0" max="50" required></label>
+      <label title="Pull when the EWP maker price is farther than this many bps from the best external Arcus price on the same side. Use a larger distance than the post threshold.">pull beyond bps<input name="auto_maker_pull_bps" type="number" step="any" min="0" max="50" required></label>
+      <div class="group-head">requoting</div>
+      <label title="Replace a resting quote once the wanted price moves this far.">requote bps<input name="requote_bps" type="number" step="any" min="0.3" max="50"></label>
+      <label title="When a resting quote moves away from the market, push the modify this many bps further past the wanted price so one modify clears a fast move. It returns on the normal hold. 0 = exact wanted price.">retreat extra bps<input name="retreat_bps" type="number" step="any" min="0" max="50"></label>
+      <label title="A calm pull-back (no Binance lead, speed run or requote-size jump behind it) waits until the quote rests this many bps too generous, so a one-tick step does not hold the order's one request slot. Adverse moves and moves toward the market are untouched. 0 = off: every tick is fixed at once.">calm pull-back band bps<input name="calm_pullback_bps" type="number" step="any" min="0" max="5"></label>
+      <label class="rc-toggle" title="Move a quote the market went against by cancelling it (by order id) and posting a fresh one at the retreat price as soon as Arcus confirms it gone, instead of a modify. A modify's OPEN is only Arcus's receipt and the book changes 18-32 ms later; a cancel's reply is the matching engine's, about 27 ms after send, and it stays fast when modifies stall. Moves toward the market still modify. Uses the cancel pool; the re-post costs the same order unit as a modify."><input name="retreat_cancel" type="checkbox"> retreat by cancel, not modify</label>
+      <label title="Shortest time between placements on one side.">min requote ms<input name="min_requote_ms" type="number" step="any" min="200" max="60000"></label>
+      <label title="Move a quote toward the market only once the better price has held this long. Moves away from the market are never held.">hold before chasing ms<input name="toward_hold_ms" type="number" step="any" min="0" max="10000"></label>
+      <div class="group-head">Binance lead</div>
+      <label class="rc-toggle" title="When rh has not yet followed a Binance move, price the side that move endangers off where rh is heading."><input name="bn_lead" type="checkbox"> reprice ahead of rh on Binance</label>
+      <label class="rc-toggle" title="Hold Arcus quoting and taking (and pull resting quotes) while Binance lead is still warming up (~30 s after restart) or stale/disconnected. Robinhood hedging still runs."><input name="bn_lead_required" type="checkbox"> hold trading until Binance lead is warm</label>
+      <label title="Act once rh trails Binance (at the usual gap) by this much.">trigger bps<input name="bn_trigger_bps" type="number" step="any" min="0.3" max="20"></label>
+      <label title="Carry the endangered side this much past the lead.">extra bps<input name="bn_extra_bps" type="number" step="any" min="0" max="20"></label>
+      <label class="rc-toggle" title="Push the endangered side by however far rh trails Binance, always; ease back over the release half-life. Off: the trigger step above. With it on, the trigger is where the whole extra applies."><input name="bn_smooth" type="checkbox"> always-on guard</label>
+      <label title="Half-life of the push easing back after the lead shrinks. 0 follows the lead exactly.">release ms<input name="bn_release_ms" type="number" step="1" min="0" max="10000"></label>
+      <label title="Speed trigger: when Binance's mid runs this many bps against a side within the speed window, that side's maker quote steps back by the whole run plus the extra, with the retreat cushion, in its first modify, instead of a small step off the lead. It eases back over the release half-life. Maker quotes only: takers and hedges are unchanged. 0 = off.">speed trigger bps<input name="bn_speed_bps" type="number" step="any" min="0" max="20"></label>
+      <label title="How far back the speed trigger looks at Binance's mid.">speed window ms<input name="bn_speed_ms" type="number" step="1" min="5" max="500"></label>
+      <label class="rc-toggle" title="With the always-on guard and Auto Maker: a resting quote the guard pushes is only moved, by modify (about 11 ms to Arcus, a cancel about 25), however far the Binance lead goes. It is pulled only when the band price itself, before the push, is past the Auto Maker pull distance from the Arcus book. Off: a push past the pull distance pulls the quote."><input name="guard_keep" type="checkbox"> move, don't pull, on a lead</label>
+      <label title="Memory of the usual rh-over-Binance gap.">gap memory s<input name="bn_halflife_s" type="number" step="any" min="10" max="3600"></label>
+      <label title="Stop repricing on Binance below this many Arcus orders left.">budget floor<input name="bn_min_budget" type="number" step="any" min="1000" max="1000000"></label>
+      <div class="group-head">reference gap (funding)</div>
+      <label class="rc-toggle" title="Enter only when the reference gap pays that side: each book against its own reference price over the last 30 minutes (Arcus book vs its oracle, Robinhood mark vs its index), as the funding difference it implies. An Arcus sell needs the gap at the minimum or more, a buy at minus the minimum or less. While the gap is cold (under 10 minutes of prices) no entry goes. Closes never wait. Off: entries as the band says; every fill still logs what the gap said."><input name="ref_gap_filter" type="checkbox"> enter only with the reference gap</label>
+      <label title="How far the implied funding difference must favour a side, in bp per hour. Positive requires funding to pay the side (0.1 kept the most after costs on the 11-25 logged books). Negative allows up to that much funding against the side (e.g. -0.5 allows both sides within ±0.5 bp/h and blocks only beyond 0.5 bp/h adverse).">min gap bp/h (RTH)<input name="ref_gap_min" type="number" step="any" min="-5" max="5"></label>
+      <label title="Entry minimum used while Arcus reports outside RTH (overnight, US holidays, weekends). Same sign convention as RTH min gap: negative allows up to that much adverse funding (e.g. -0.2 blocks beyond ±0.2 bp/h adverse); positive requires funding to pay that much.">min gap bp/h (off-hours)<input name="ref_gap_min_off_hours" type="number" step="any" min="-5" max="5"></label>
+      <label class="rc-toggle" title="Hold the position while the reference gap still pays it: when the band says close, the close (resting or taken) waits while a long has the gap at minus the hold minimum or less, a short at the hold minimum or more. A cold gap holds nothing. Over the cap (exit-only) and Flatten never wait. Off: closes as the band says; every fill still logs whether the hold would have kept it."><input name="ref_gap_hold" type="checkbox"> hold while the gap pays</label>
+      <label title="How far the gap must still pay the open position to keep holding it, in bp per hour. 0.2 in the 11-25 sim: above the entry minimum, so a hold does not start the moment a pair opens.">hold min bp/h<input name="ref_gap_hold_min" type="number" step="any" min="0" max="5"></label>
+      <div class="form-actions">
+        <button type="submit" id="btn-apply">Apply</button>
+        <button type="button" id="btn-discard">Discard edits</button>
+        <span id="params-msg"></span>
+      </div>
+    </form>
+  </section>
+</main>
+</body>
+</html>

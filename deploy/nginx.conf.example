@@ -1,0 +1,22 @@
+# Example nginx reverse-proxy snippet for the /arcus/ web console.
+# Place inside your HTTPS server {} block.
+
+location = /arcus {
+    return 301 /arcus/;
+}
+
+location ^~ /arcus/ {
+    auth_basic "Arcus MM";
+    auth_basic_user_file /etc/nginx/.htpasswd;
+
+    proxy_pass http://127.0.0.1:8792;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_buffering off;
+    proxy_read_timeout 30s;
+}

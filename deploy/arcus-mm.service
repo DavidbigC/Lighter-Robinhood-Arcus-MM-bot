@@ -1,0 +1,34 @@
+[Unit]
+Description=Arcus market maker hedged on Robinhood Lighter (/arcus)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/opt/arcus-mm/arcus-mm run /var/lib/arcus-mm
+Environment=MM_PORT=8792
+Environment=ARCUS_MM_ORIGIN=https://your-host.example
+Environment=ARCUS_ORDERS_HTTP2=on
+LoadCredentialEncrypted=arcus:/etc/credstore.encrypted/arcus-mm/arcus.cred
+LoadCredentialEncrypted=rh-lighter:/etc/credstore.encrypted/arcus-mm/rh-lighter.cred
+DynamicUser=yes
+StateDirectory=arcus-mm
+StateDirectoryMode=0750
+UMask=0027
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=15s
+CPUWeight=50
+# Avoid MemoryHigh: cgroup throttling can freeze the engine with quotes resting.
+# Exceeding MemoryMax kills the process cleanly and Restart= brings it back disarmed.
+MemoryMax=768M
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target
